@@ -12,6 +12,21 @@ It runs **entirely in the browser on GitHub Pages**. No server is needed.
 
 **Set-up guide:** [docs/GITHUB-SETUP.md](docs/GITHUB-SETUP.md)
 
+## Claude + WOL chat (✨ Claude button in the note editor)
+
+Select or paste a text from your notes, ask a question (or press **Report**) and Claude answers **only** from the Watchtower ONLINE LIBRARY (English, `wol.jw.org/en/wol/h/r1/lp-e`), with numbered references that link to the WOL entries.
+
+It uses **your Claude account** through Claude Code on the computer that runs `server.js` (no API key):
+
+```
+winget install OpenJS.NodeJS.LTS
+winget install Anthropic.ClaudeCode
+claude auth login          # sign in once with your Claude account
+npm install && node server.js   # or start-server.bat, then open http://localhost:3005
+```
+
+The chat endpoints (`/claude-wol/*`) only answer requests from the same computer. To use the chat from the GitHub Pages version, add `ALLOWED_ORIGINS=https://a11yjwtools.github.io` to the helper's `.env`.
+
 ## How it's built
 
 ```

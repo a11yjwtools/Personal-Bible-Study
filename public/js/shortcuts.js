@@ -4,7 +4,7 @@
  * - Insertar versículo SIN seleccionar: coloca el cursor dentro o justo después
  *   de la cita («Mateo 4:5») y pulsa el atajo. Si hay texto seleccionado, se
  *   usa la selección, como el botón «Versículo».
- * - Buscar en la WOL con la selección, la cita junto al cursor o la palabra
+ * - Preguntar a Claude (WOL) con la selección, la cita junto al cursor o la palabra
  *   que tienes bajo el cursor.
  * - Todos los botones de formato de la barra tienen atajo.
  * - Se pueden cambiar en Ajustes → «Atajos de teclado», y añadir búsquedas
@@ -26,9 +26,8 @@
   // ======================================================================
   const BUILTIN_ACTIONS = [
     { id: 'scripture', format: 'scripture', group: 'Biblia y búsquedas', label: 'Insertar versículo', def: 'Alt+T', editorOnly: true, run: runScripture },
-    { id: 'wol-es', group: 'Biblia y búsquedas', label: 'Buscar en la WOL (español)', def: 'Alt+W+S', run: (ctx) => runWol(ctx, 'es') },
-    { id: 'wol-en', group: 'Biblia y búsquedas', label: 'Buscar en la WOL (inglés)', def: 'Alt+W+E', run: (ctx) => runWol(ctx, 'en') },
-    { id: 'wol-panel', group: 'Biblia y búsquedas', label: 'Abrir o cerrar el panel WOL y Copilot', def: 'Alt+Shift+P', run: () => { const w = window.WolAssistant; if (w) w.togglePanel(); } },
+    { id: 'claude-ask', group: 'Biblia y búsquedas', label: 'Preguntar a Claude (WOL) sobre la selección', def: 'Alt+W+S', run: (ctx) => runClaudeAsk(ctx) },
+    { id: 'claude-panel', group: 'Biblia y búsquedas', label: 'Abrir o cerrar el chat de Claude (WOL)', def: 'Alt+Shift+P', run: () => { const c = window.ClaudeChat; if (c) c.togglePanel(); } },
 
     fmt('bold', 'Negrita', 'Ctrl+B'),
     fmt('italic', 'Cursiva', 'Ctrl+I'),
@@ -332,13 +331,12 @@
     nn.applyTextFormat('scripture');
   }
 
-  function runWol(ctx, lang) {
-    const wol = window.WolAssistant;
-    if (!wol) { announce('El panel de la WOL no está disponible.'); return; }
+  function runClaudeAsk(ctx) {
+    const chat = window.ClaudeChat;
+    if (!chat) { announce('El chat de Claude no está disponible.'); return; }
     const target = locate(ctx, { word: true });
-    if (!target) { wol.openPanel(); announce('Panel de la WOL abierto. Escribe lo que quieres buscar.'); return; }
-    const ok = wol.searchText(target.text, lang);
-    announce(ok ? `Buscando «${target.text}» en la WOL` : 'El navegador bloqueó la ventana. Permite las ventanas emergentes para esta página.');
+    chat.askAbout(target ? target.text : '');
+    announce(target ? 'Chat de Claude abierto con tu texto. Escribe tu pregunta o pulsa Informe.' : 'Chat de Claude abierto.');
   }
 
   function runCustomSearch(ctx, def) {
@@ -397,8 +395,8 @@
       const a = actions.find(x => x.format === btn.dataset.format);
       applyHint(btn, a ? comboOf(a) : '');
     });
-    const wolBtn = document.getElementById('btnWolAssistant');
-    if (wolBtn) applyHint(wolBtn, comboOf(actions.find(x => x.id === 'wol-panel')));
+    const claudeBtn = document.getElementById('btnClaudeChat');
+    if (claudeBtn) applyHint(claudeBtn, comboOf(actions.find(x => x.id === 'claude-panel')));
   }
   function applyHint(btn, combo) {
     if (btn.dataset.baseTitle === undefined) btn.dataset.baseTitle = btn.getAttribute('title') || '';
