@@ -14,6 +14,7 @@ const dbService = require('./services/dbService');
 const { generateQuestionsFromText, generateRoscoQuestions, improveNoteWithAI } = require('./services/aiService');
 const { getScriptureText, parseScriptureRef } = require('./services/scriptureService');
 const { createAuth } = require('./services/auth');
+const claudeWol = require('./services/claudeWolService');
 const pkg = require('./package.json');
 
 const app = express();
@@ -77,6 +78,39 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // ==========================================
 app.get('/api/health', (req, res) => {
   res.json({ success: true, app: 'estudio-personal', version: pkg.version, authRequired: auth.enabled, time: new Date().toISOString() });
+});
+
+// ==========================================
+// CHAT «CLAUDE + WOL» (usa la sesión de Claude Code de ESTE ordenador)
+// ==========================================
+// Solo se atiende desde el propio ordenador: gasta tu cuenta de Claude, así que
+// ninguna otra máquina de la red ni otra web puede usarla.
+function localOnly(req, res, next) {
+  const addr = String(req.socket.remoteAddress || '');
+  const isLoopback = addr === '::1' || addr === '127.0.0.1' || addr === '::ffff:127.0.0.1';
+  const origin = (req.headers.origin || '').replace(/\/$/, '');
+  const originOk = !origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
+  if (!isLoopback || !originOk) {
+    return res.status(403).json({ success: false, error: 'El chat de Claude solo funciona desde el ordenador donde se ejecuta el servidor.' });
+  }
+  next();
+}
+app.get('/claude-wol/status', localOnly, async (req, res) => {
+  try { res.json({ success: true, ...(await claudeWol.claudeStatus()) }); }
+  catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+app.post('/claude-wol/chat', localOnly, async (req, res) => {
+  try {
+    const out = await claudeWol.chat({
+      message: req.body.message, noteText: req.body.noteText, history: req.body.history
+    });
+    res.json({ success: true, ...out });
+  } catch (err) {
+    console.error('[Claude-WOL]', err.message);
+    const status = err.code === 'BUSY' ? 429 : (err.code === 'EMPTY' ? 400 : 502);
+    res.status(status).json({ success: false, code: err.code || 'ERROR', error: err.message });
+  }
 });
 
 app.post('/api/auth/login', auth.loginHandler);
