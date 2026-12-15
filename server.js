@@ -46,8 +46,10 @@ const upload = multer({
 
 // CORS: la misma app servida desde otro origen (p. ej. GitHub Pages) puede
 // hablar con el NAS si ese origen aparece en ALLOWED_ORIGINS.
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
-  .split(',').map(o => o.trim().replace(/\/$/, '')).filter(Boolean);
+// La página publicada del propio repositorio siempre está permitida (el chat de Claude
+// sigue siendo solo para este ordenador: ver localOnly más abajo).
+const allowedOrigins = ['https://a11yjwtools.github.io']
+  .concat((process.env.ALLOWED_ORIGINS || '').split(',').map(o => o.trim().replace(/\/$/, '')).filter(Boolean));
 // Chrome exige este permiso cuando una web pública (GitHub Pages) llama a una
 // dirección privada (Tailscale / red de casa).
 app.use((req, res, next) => {

@@ -25,7 +25,7 @@ claude auth login          # sign in once with your Claude account
 npm install && node server.js   # or start-server.bat, then open http://localhost:3005
 ```
 
-The chat endpoints (`/claude-wol/*`) only answer requests from the same computer. To use the chat from the GitHub Pages version, add `ALLOWED_ORIGINS=https://a11yjwtools.github.io` to the helper's `.env`.
+The chat endpoints (`/claude-wol/*`) only answer requests from the same computer. To use the chat from the GitHub Pages version, the helper already allows `https://a11yjwtools.github.io`; for another address add it to `ALLOWED_ORIGINS` in the helper's `.env`.
 
 ## How it's built
 

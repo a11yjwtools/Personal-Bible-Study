@@ -156,7 +156,7 @@
       return true;
     } catch (e) {
       showSetup(['The local helper is not running, so Claude can\'t be reached. Start it with start-server.bat (or run "node server.js" in the app folder), then open this panel again.',
-        'Using the GitHub Pages version? The helper must allow it: add ALLOWED_ORIGINS=https://a11yjwtools.github.io to the .env file of the helper.']);
+        'Using the GitHub Pages version? Make sure the helper is running on this same computer (it starts automatically after you run install-autostart.bat).']);
       return false;
     }
   }
