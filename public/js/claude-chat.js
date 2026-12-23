@@ -91,7 +91,7 @@
 
     if (role === 'assistant' && refs && refs.length) {
       const box = el('div', { class: 'cc-refs' });
-      box.appendChild(el('div', { class: 'cc-refs-title' }, 'References (Watchtower ONLINE LIBRARY)'));
+      box.appendChild(el('div', { class: 'cc-refs-title' }, 'References (WOL · Guía de estudio)'));
       const ol = el('ol');
       refs.forEach(r => {
         const li = el('li');
@@ -191,7 +191,7 @@
         history.push({ role: 'user', content: message || `Report about: ${noteText.slice(0, 400)}` });
         history.push({ role: 'assistant', content: data.answer.slice(0, 1500) });
         history = history.slice(-MAX_HISTORY);
-        setStatus(`Searched: ${(data.queries || []).join(' · ')} — ${data.sourcesRead || 0} WOL entries read.`, 'ok');
+        setStatus(`Searched: ${(data.queries || []).join(' · ')}${(data.studyGuide || []).length ? ' · Guía: ' + data.studyGuide.join(', ') : ''} — ${data.sourcesRead || 0} sources read.`, 'ok');
       }
     } catch (e) {
       pending.remove();
@@ -210,7 +210,7 @@
   }
 
   function addIntro() {
-    addMessage('assistant', 'Select a text in your notes (or paste it above) and ask a question — or press «Report» for a study report. I only use entries from the Watchtower ONLINE LIBRARY (English) and I always show the references.');
+    addMessage('assistant', 'Select a text in your notes (or paste it above) and ask a question — or press «Report» for a study report. I only use the Watchtower ONLINE LIBRARY (English) and the jw.org Guía de estudio, and I always show the references.');
   }
 
   // ---------- panel ----------
@@ -226,7 +226,7 @@
     panel = el('aside', { id: 'claudePanel', class: 'cc-panel', 'aria-label': 'Chat con Claude (WOL)' });
     panel.innerHTML = `
       <div class="cc-head">
-        <div class="cc-title">✨ Claude · WOL <span class="cc-sub">answers only from wol.jw.org</span></div>
+        <div class="cc-title">✨ Claude · WOL <span class="cc-sub">answers only from WOL + Guía de estudio</span></div>
         <div class="cc-head-btns">
           <button type="button" class="cc-icon cc-clear" title="New chat" aria-label="New chat">⟲</button>
           <button type="button" class="cc-icon cc-close" aria-label="Cerrar">✕</button>

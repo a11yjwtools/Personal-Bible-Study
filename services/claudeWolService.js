@@ -159,9 +159,12 @@ function textOf(html) {
     .trim();
 }
 
+/** Solo se descargan páginas de wol.jw.org y www.jw.org (nunca otros sitios). */
 async function wolGet(url) {
+  const host = new URL(url).hostname;
+  if (host !== 'wol.jw.org' && host !== 'www.jw.org') throw new Error('Sitio no permitido: ' + host);
   const res = await fetch(url, {
-    headers: { 'User-Agent': UA, 'Accept': 'text/html', 'Accept-Language': 'en' },
+    headers: { 'User-Agent': UA, 'Accept': 'text/html', 'Accept-Language': host === 'www.jw.org' ? 'es' : 'en' },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     redirect: 'follow'
   });
@@ -283,6 +286,170 @@ async function gatherSources(queries) {
   }));
 }
 
+// ---------------------------------------------------------------------------
+// Guía de estudio de jw.org (https://www.jw.org/es/biblioteca/índices/guía-de-estudio/)
+// ---------------------------------------------------------------------------
+// Es un índice de ~1 200 temas, personas, lugares y libros bíblicos. Cada tema lista
+// las publicaciones donde se trata (con el párrafo exacto). Se usa así:
+//   1) Claude propone términos en español → se buscan los temas con ese nombre.
+//   2) Se lee la lista del tema (publicación + referencia).
+//   3) Se leen los párrafos concretos a los que apunta la guía (en jw.org).
+const SG_BASE = 'https://www.jw.org';
+const SG_INDEX_PATH = '/es/biblioteca/%C3%ADndices/gu%C3%ADa-de-estudio/';
+const SG_MAX_ENTRIES = 3;
+const SG_MAX_PUBS = 5;
+const SG_MAX_ITEMS_PER_ENTRY = 60;
+let sgIndexCache = { at: 0, entries: [] };
+
+function norm(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function sgIndex() {
+  if (sgIndexCache.entries.length && Date.now() - sgIndexCache.at < 24 * 3600 * 1000) return sgIndexCache.entries;
+  const html = await wolGet(SG_BASE + SG_INDEX_PATH);
+  const seen = new Set();
+  const entries = [];
+  const re = /href="\/es\/biblioteca\/%C3%ADndices\/gu%C3%ADa-de-estudio\/([^"#\/]+)\/"/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (seen.has(m[1])) continue;
+    seen.add(m[1]);
+    let title;
+    try { title = decodeURIComponent(m[1]).replace(/-/g, ' '); } catch (e) { continue; }
+    entries.push({ slug: m[1], title, norm: norm(title) });
+  }
+  if (entries.length) sgIndexCache = { at: Date.now(), entries };
+  return entries;
+}
+
+/** Temas de la guía que mejor coinciden con los términos (en español). */
+function matchEntries(entries, terms) {
+  const scored = new Map();
+  for (const raw of terms) {
+    const t = norm(raw);
+    if (t.length < 3) continue;
+    const tw = t.split(' ');
+    for (const e of entries) {
+      let s = 0;
+      if (e.norm === t) s = 10;
+      else {
+        const ew = e.norm.split(' ');
+        if (tw.every(w => ew.includes(w))) s = 6 - Math.min(2, (ew.length - tw.length) * 0.3);
+        else if (e.norm.length >= 4 && (' ' + t + ' ').includes(' ' + e.norm + ' ')) s = 5;
+      }
+      if (s >= 5 && s > (scored.get(e.slug) || { s: 0 }).s) scored.set(e.slug, { e, s });
+    }
+  }
+  return [...scored.values()].sort((a, b) => b.s - a.s || a.e.title.length - b.e.title.length).slice(0, SG_MAX_ENTRIES).map(x => x.e);
+}
+
+function attr(tag, name) {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:'([^']*)'|"([^"]*)")`, 'i').exec(tag);
+  return m ? decode(m[1] !== undefined ? m[1] : m[2]) : '';
+}
+
+/** Lista de publicaciones de un tema: [{title, cite, href, range}] */
+function parseGuideEntry(html) {
+  const art = /<article id="article"[\s\S]*?<\/article>/.exec(html);
+  if (!art) return { title: '', items: [] };
+  const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(art[0]);
+  const items = [];
+  let last = null;
+  const pr = /<p id="p\d+"[^>]*>([\s\S]*?)<\/p>/g;
+  let m;
+  while ((m = pr.exec(art[0]))) {
+    const inner = m[1];
+    const a = /<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(inner);
+    const em = /<em>([\s\S]*?)<\/em>/i.exec(inner);
+    if (a && /\bclass=['"]\s*pub-/i.test(a[1])) {
+      let href = attr(a[1], 'href');
+      let okHref = /^\/es\/biblioteca\//.test(href) && !href.startsWith('//');
+      last = { title: textOf(a[2]), cite: '', href: okHref ? href : '', range: attr(a[1], 'data-highlightrange') };
+      items.push(last);
+    } else if (/jsReadOnWOLLink/.test(inner)) {
+      last = { title: textOf(inner), cite: '', href: '', range: '' };
+      items.push(last);
+    } else if (em && last && !last.cite) {
+      last.cite = textOf(em[1]);
+    }
+    if (items.length >= SG_MAX_ITEMS_PER_ENTRY) break;
+  }
+  return { title: h1 ? textOf(h1[1]) : '', items };
+}
+
+/** Párrafos p{a}..p{b} de una página de jw.org. */
+function paragraphsInRange(html, range) {
+  const m = /^p(\d+)(?:-p(\d+))?$/.exec(range || '');
+  if (!m) return '';
+  const a = Number(m[1]), b = Math.min(Number(m[2] || m[1]), a + 5);
+  const out = [];
+  const pr = /<p id="p(\d+)"[^>]*>([\s\S]*?)<\/p>/g;
+  let x;
+  while ((x = pr.exec(html))) {
+    const n = Number(x[1]);
+    if (n >= a && n <= b) out.push(textOf(x[2]));
+  }
+  return out.join('\n').slice(0, 1800);
+}
+
+/** Fuentes de la Guía de estudio, numeradas desde startN. */
+async function gatherGuide(terms, startN, keywords) {
+  if (!terms.length) return [];
+  const entries = matchEntries(await sgIndex(), terms);
+  if (!entries.length) return [];
+  const pages = await Promise.allSettled(entries.map(e => wolGet(`${SG_BASE}${SG_INDEX_PATH}${e.slug}/`)));
+  const sources = [];
+  const candidates = [];
+  pages.forEach((p, i) => {
+    if (p.status !== 'fulfilled') return;
+    const e = entries[i];
+    const parsed = parseGuideEntry(p.value);
+    if (!parsed.items.length) return;
+    const url = `${SG_BASE}${SG_INDEX_PATH}${e.slug}/`;
+    sources.push({
+      docId: 'sg-' + e.slug,
+      title: `Guía de estudio: ${parsed.title || e.title}`,
+      ref: 'Guía de estudio (jw.org)',
+      url,
+      snippets: [],
+      excerpts: [`Publications listed for this topic (title — reference):\n` + parsed.items.slice(0, SG_MAX_ITEMS_PER_ENTRY).map(it => `${it.title}${it.cite ? ' — ' + it.cite : ''}`).join('\n')],
+      entry: parsed.title || e.title
+    });
+    parsed.items.forEach((it, idx) => {
+      if (it.href && /^p\d+(-p\d+)?$/.test(it.range)) {
+        const low = norm(`${it.title} ${it.cite}`);
+        const score = keywords.reduce((n, k) => n + (low.includes(norm(k)) ? 1 : 0), 0);
+        candidates.push({ it, entry: parsed.title || e.title, score, idx });
+      }
+    });
+  });
+
+  // Párrafos concretos a los que apunta la guía (los más relacionados con la consulta primero)
+  const picked = candidates.sort((a, b) => b.score - a.score || a.idx - b.idx).slice(0, SG_MAX_PUBS);
+  const cache = new Map();
+  const read = await Promise.allSettled(picked.map(async c => {
+    const pageUrl = SG_BASE + c.it.href.split('#')[0];
+    if (!cache.has(pageUrl)) cache.set(pageUrl, wolGet(pageUrl));
+    const text = paragraphsInRange(await cache.get(pageUrl), c.it.range);
+    return text.length > 40 ? { c, text } : null;
+  }));
+  read.forEach(r => {
+    if (r.status !== 'fulfilled' || !r.value) return;
+    const { c, text } = r.value;
+    sources.push({
+      docId: 'sg-pub-' + c.it.href,
+      title: c.it.title,
+      ref: `${c.it.cite ? c.it.cite + ' — ' : ''}vía Guía de estudio: ${c.entry}`,
+      url: SG_BASE + c.it.href,
+      snippets: [],
+      excerpts: [text]
+    });
+  });
+  return sources.map((s, i) => ({ ...s, n: startN + i }));
+}
+
 function sourcesToPrompt(sources) {
   return sources.map(s => {
     const parts = [`[S${s.n}] ${s.title}${s.ref ? ` — ${s.ref}` : ''}`];
@@ -295,7 +462,7 @@ function sourcesToPrompt(sources) {
 // ---------------------------------------------------------------------------
 // Prompts
 // ---------------------------------------------------------------------------
-const QUERY_SYSTEM = 'You convert a Bible-study note or question into short keyword searches for the Watchtower ONLINE LIBRARY (wol.jw.org, English). Reply with JSON only.';
+const QUERY_SYSTEM = 'You convert a Bible-study note or question into short keyword searches for the Watchtower ONLINE LIBRARY (wol.jw.org, English) and into topic names for the Spanish Study Guide index of jw.org. Reply with JSON only.';
 
 function historyText(history) {
   const h = (Array.isArray(history) ? history : []).slice(-6)
@@ -306,7 +473,8 @@ function historyText(history) {
 function queryPrompt({ message, noteText, history }) {
   return `${historyText(history)}Create ${MAX_QUERIES} different English search queries (2-5 words each; Bible references like "Acts 14:22" are allowed) that would find the most relevant entries in the Watchtower ONLINE LIBRARY for what the student wants.
 Cover different angles: the main topic, the key scripture or person, and related ideas.
-Output ONLY this JSON, nothing else: {"queries":["...","..."]}
+Also list up to 6 "studyGuide" terms: the names, in SPANISH, of the topics, people, places or Bible books most likely to be index headings in the jw.org Study Guide (Guía de estudio) — for example "Zaqueo", "Perseverancia", "Hechos", "Pablo", "Resistencia". Use the exact Spanish heading form (singular noun, Bible-book name as in the Spanish Bible), 1-3 words each.
+Output ONLY this JSON, nothing else: {"queries":["..."],"studyGuide":["..."]}
 
 STUDENT'S QUESTION: ${message || '(none — the student wants a report about the selected text)'}
 
@@ -314,7 +482,7 @@ TEXT SELECTED FROM THE STUDENT'S NOTES:
 ${noteText ? noteText.slice(0, 3000) : '(none)'}`;
 }
 
-const ANSWER_SYSTEM = `You are a research assistant inside a personal Bible-study notebook. You answer ONLY from the numbered WOL SOURCES supplied in the message — material from the Watchtower ONLINE LIBRARY (wol.jw.org). You have no other knowledge to rely on for facts, quotes, publications or references.
+const ANSWER_SYSTEM = `You are a research assistant inside a personal Bible-study notebook. You answer ONLY from the numbered SOURCES supplied in the message — material from the Watchtower ONLINE LIBRARY (wol.jw.org, English) and from the jw.org Study Guide (Guía de estudio, Spanish) with the publication paragraphs it points to. Sources may be in English or Spanish; answer in the student's language. A source titled "Guía de estudio: …" is an index listing which publications cover a topic: you may tell the student which publications to look at, citing it, but its list is not itself an explanation. You have no other knowledge to rely on for facts, quotes, publications or references.
 
 Rules:
 - Every factual statement must come from the sources and end with its citation marker, like [S2] or [S1][S4].
@@ -336,8 +504,19 @@ ${noteText ? noteText.slice(0, 3000) : '(none)'}
 
 SEARCHES RUN ON THE WOL: ${queries.map(q => `"${q}"`).join(', ')}
 
-WOL SOURCES:
+SOURCES (WOL and Study Guide):
 ${sourcesToPrompt(sources)}`;
+}
+
+/** Términos en español para la Guía de estudio. */
+function parseGuideTerms(text) {
+  const clean = String(text || '').replace(/```json|```/gi, '');
+  const a = clean.indexOf('{'), b = clean.lastIndexOf('}');
+  if (a === -1 || b <= a) return [];
+  try {
+    const arr = JSON.parse(clean.slice(a, b + 1)).studyGuide;
+    return (Array.isArray(arr) ? arr : []).map(q => String(q || '').trim().slice(0, 60)).filter(q => q.length >= 3).slice(0, 6);
+  } catch (e) { return []; }
 }
 
 function parseQueries(text) {
@@ -373,18 +552,26 @@ async function chat(input = {}) {
   inFlight = true;
   try {
     // 1) Búsquedas
-    let queries = [];
-    const short = `${message} ${noteText}`.trim();
-    if (short.length <= 90 && !history.length) queries = [short];
-    else queries = parseQueries(await runClaude(queryPrompt({ message, noteText, history }), QUERY_SYSTEM));
+    const queryReply = await runClaude(queryPrompt({ message, noteText, history }), QUERY_SYSTEM);
+    let queries = parseQueries(queryReply);
     if (!queries.length) queries = [(message || noteText).slice(0, 100)];
+    const terms = parseGuideTerms(queryReply);
 
-    // 2) Fuentes de la WOL
-    const sources = await gatherSources(queries);
+    // 2) Fuentes: WOL (inglés) y Guía de estudio de jw.org (español). Si una falla, se sigue con la otra.
+    const [wolRes, guideRes] = await Promise.allSettled([
+      gatherSources(queries),
+      gatherGuide(terms, MAX_SOURCES + 1, keywordsFrom(queries).concat(terms))
+    ]);
+    const wolSources = wolRes.status === 'fulfilled' ? wolRes.value : [];
+    const guideSources = guideRes.status === 'fulfilled' ? guideRes.value : [];
+    if (guideRes.status === 'rejected') console.warn('[Claude-WOL] Guía de estudio:', guideRes.reason && guideRes.reason.message);
+    if (wolRes.status === 'rejected' && !guideSources.length) throw wolRes.reason;
+    // Numeración continua S1..Sn (la guía va después de la WOL)
+    const sources = wolSources.concat(guideSources).map((s, i) => ({ ...s, n: i + 1 }));
     if (!sources.length) {
       return {
-        answer: 'No encontré entradas en la Biblioteca en línea Watchtower (wol.jw.org) para esa consulta. Prueba con otras palabras o con una cita bíblica.',
-        references: [], queries, sourcesRead: 0
+        answer: 'No encontré entradas en la Biblioteca en línea Watchtower ni en la Guía de estudio de jw.org para esa consulta. Prueba con otras palabras o con una cita bíblica.',
+        references: [], queries, studyGuide: terms, sourcesRead: 0
       };
     }
 
@@ -399,6 +586,7 @@ async function chat(input = {}) {
       answer,
       references: refs.map(s => ({ n: s.n, title: s.title, ref: s.ref, url: s.url })),
       queries,
+      studyGuide: guideSources.filter(s => /^sg-(?!pub)/.test(s.docId)).map(s => s.entry),
       sourcesRead: sources.length
     };
   } finally {
@@ -406,4 +594,4 @@ async function chat(input = {}) {
   }
 }
 
-module.exports = { chat, gatherSources, sourcesToPrompt, claudeStatus, parseSearch, parseQueries, findClaude, WOL };
+module.exports = { chat, gatherSources, gatherGuide, matchEntries, parseGuideEntry, sgIndex, sourcesToPrompt, claudeStatus, parseSearch, parseQueries, parseGuideTerms, findClaude, WOL };
