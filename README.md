@@ -14,7 +14,7 @@ It runs **entirely in the browser on GitHub Pages**. No server is needed.
 
 ## Claude + WOL chat (✨ Claude button in the note editor)
 
-Select or paste a text from your notes, ask a question (or press **Report**) and Claude answers **only** from the Watchtower ONLINE LIBRARY (English, `wol.jw.org/en/wol/h/r1/lp-e`), with numbered references that link to the WOL entries.
+Select or paste a text from your notes, ask a question (or press **Report**) and Claude answers **only** from the Watchtower ONLINE LIBRARY (English, `wol.jw.org/en/wol/h/r1/lp-e`) and the jw.org [Guía de estudio](https://www.jw.org/es/biblioteca/%C3%ADndices/gu%C3%ADa-de-estudio/) (Spanish; it also reads the publication paragraphs the guide points to), with numbered references that link to the WOL entries.
 
 It uses **your Claude account** through Claude Code on the computer that runs `server.js` (no API key):
 
